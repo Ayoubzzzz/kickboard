@@ -1,0 +1,2 @@
+# Copy to .dev.vars for `npm run dev:api`. Leave empty to use built-in sample data.
+APISPORTS_KEY=

@@ -1,0 +1,25 @@
+{
+  "name": "kickboard",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev:api": "npm run dev -w @kickboard/api",
+    "dev:chrome": "npm run dev -w @kickboard/chrome",
+    "build": "npm run build -w @kickboard/chrome",
+    "test": "npm test -w @kickboard/api -w @kickboard/chrome",
+    "typecheck": "tsc --noEmit -p apps/api && tsc --noEmit -p apps/chrome",
+    "set-api-url": "node scripts/set-api-url.mjs",
+    "package": "node scripts/set-api-url.mjs --check && npm run build && npm run zip -w @kickboard/chrome",
+    "deploy:api": "npm run deploy -w @kickboard/api",
+    "ci": "npm run typecheck && npm test && npm run build"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

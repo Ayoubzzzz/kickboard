@@ -1,0 +1,33 @@
+name = "kickboard-api"
+main = "src/index.ts"
+compatibility_date = "2024-12-01"
+# Public API address. Uncomment once the domain is on Cloudflare (Cloudflare creates DNS and the certificate).
+# routes = [{ pattern = "kickboard-api.quartierlabs.com", custom_domain = true }]
+workers_dev = true
+
+[vars]
+# Comma-separated list of origins allowed to call the API. "*" is fine for public read-only data.
+ALLOWED_ORIGINS = "*"
+# Max API-Sports requests per UTC day, per sport. Free plan: 100/day per sport (10 spare for local dev).
+# Calls are also spread evenly over the day at this rate. On the Pro plan ($16/mo, 7,500/day) set ~7000
+# and live scores refresh every 15 seconds instead of every ~15 minutes.
+FOOTBALL_DAILY_BUDGET = "90"
+BASKETBALL_DAILY_BUDGET = "90"
+# Tables and search may use this much of each sport's daily budget, so live scores always keep the rest.
+EXTRA_DAILY_BUDGET = "25"
+# Shown on /support and /privacy. Use an address you are happy to publish.
+SUPPORT_EMAIL = "kickboard@quartierlabs.com"
+
+# One global cache + daily budget in front of API-Sports, shared by every Cloudflare location.
+# SQLite-backed classes are required on the Workers Free plan.
+[[durable_objects.bindings]]
+name = "UPSTREAM"
+class_name = "Upstream"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Upstream"]
+
+# Secret (not committed):
+#   npx wrangler secret put APISPORTS_KEY
+# Locally: put it in apps/api/.dev.vars. Without a key the API serves built-in sample data.

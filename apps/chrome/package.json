@@ -1,0 +1,23 @@
+{
+  "name": "@kickboard/chrome",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite build --watch --mode development",
+    "build": "vite build",
+    "zip": "node ../../scripts/zip.mjs dist kickboard-chrome.zip",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@kickboard/core": "*",
+    "@kickboard/ui": "*",
+    "preact": "^10.25.0"
+  },
+  "devDependencies": {
+    "@preact/preset-vite": "^2.9.0",
+    "@types/chrome": "^0.0.287",
+    "vite": "^5.4.0",
+    "vitest": "^2.1.0"
+  }
+}
