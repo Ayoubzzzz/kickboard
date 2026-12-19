@@ -22,11 +22,13 @@ Live scores, fixtures and tables for **football and basketball** in a Chrome pop
 | Search teams and leagues | Magnifier in the header |
 | Spoiler-free mode, local time zone and clock, light/dark, top leagues or all leagues, badges on/off | ⚙ Settings |
 | Privacy policy and support pages | Worker `/privacy`, `/support` |
+| **Kickboard Live** ($2/month): real-time scores every 15 s, Sign in with Google or an email link, Stripe Checkout and Customer Portal | ⚙ Settings → Kickboard Live, Live tab. See [docs/PAID-TIER.md](docs/PAID-TIER.md) |
 
 ## Layout
 
 ```
-apps/api        Cloudflare Worker + global Durable Object (cache + daily API-Sports budget), mock mode, store pages
+apps/api        Cloudflare Worker + global Durable Objects (Upstream: cache + daily API-Sports budget; Accounts: sign-in and
+                subscriptions), mock mode, store pages, Stripe webhooks
 apps/chrome     MV3 popup + side panel + background service worker (alerts, badge)
 packages/core   Sport-neutral types (Match, Standings, Follow...), featured leagues, prefs, API client
 packages/ui     Preact UI in the Glass style, green accent for football, orange for basketball
@@ -78,4 +80,4 @@ See [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Not in the MVP yet
 
-Firefox and Edge builds (phase 2), more sports, line-ups and full stats, per-event alert choices, brackets, head-to-head, Pro tier. See the Kickboard plan.
+Firefox and Edge builds (phase 2), more sports, line-ups and full stats, per-event alert choices, brackets, head-to-head. See the Kickboard plan.

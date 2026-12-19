@@ -18,6 +18,18 @@ EXTRA_DAILY_BUDGET = "25"
 # Shown on /support and /privacy. Use an address you are happy to publish.
 SUPPORT_EMAIL = "kickboard@quartierlabs.com"
 
+# ---- Kickboard Live (paid tier: real-time scores for $2/month). See docs/PAID-TIER.md. ----
+# Free users get live scores renewed this often (seconds). Subscribers get every update (15 s on the Pro data plan).
+FREE_REFRESH_SECONDS = "900"
+# Public address used in sign-in emails and Stripe return pages.
+PUBLIC_URL = "https://kickboard-api.quartierlabs.com"
+# OAuth client ID (Google Cloud → Credentials → Web application). Empty = no "Sign in with Google" button.
+GOOGLE_CLIENT_ID = ""
+# Stripe recurring price for $2/month (price_...). Empty = subscriptions closed.
+STRIPE_PRICE_ID = ""
+# Sender of sign-in emails, on a domain verified with Resend or Cloudflare Email Service.
+EMAIL_FROM = "kickboard@quartierlabs.com"
+
 # One global cache + daily budget in front of API-Sports, shared by every Cloudflare location.
 # SQLite-backed classes are required on the Workers Free plan.
 [[durable_objects.bindings]]
@@ -28,6 +40,23 @@ class_name = "Upstream"
 tag = "v1"
 new_sqlite_classes = ["Upstream"]
 
-# Secret (not committed):
+# Accounts: signed-in users and a copy of each Stripe subscription's status (no database to set up).
+[[durable_objects.bindings]]
+name = "ACCOUNTS"
+class_name = "Accounts"
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["Accounts"]
+
+# Optional: Cloudflare Email Service instead of Resend (sending to any address needs the Workers Paid plan).
+# [[send_email]]
+# name = "EMAIL"
+
+# Secrets (not committed):
 #   npx wrangler secret put APISPORTS_KEY
+#   npx wrangler secret put SESSION_SECRET          # any long random string; signs sign-in sessions
+#   npx wrangler secret put STRIPE_SECRET_KEY       # sk_live_... (or sk_test_... while testing)
+#   npx wrangler secret put STRIPE_WEBHOOK_SECRET   # whsec_... from the webhook endpoint
+#   npx wrangler secret put RESEND_API_KEY          # re_... (skip if you use the EMAIL binding above)
 # Locally: put it in apps/api/.dev.vars. Without a key the API serves built-in sample data.

@@ -187,3 +187,25 @@
 .kb--light[data-sport="football"] { --accent: #12a150; --accent-2: #6cc417; }
 .kb--light[data-sport="basketball"] { --accent: #e8700a; --accent-2: #f2a516; }
 .kb--light .kb-foot .kb-warn, .kb--light .kb-notice { color: #a15c00; }
+
+/* ---------- Kickboard Live: sign-in and subscription ---------- */
+.kb-acct .kb-hint { margin: 0 0 8px; }
+.kb-acct .kb-muted { display: block; font-size: 11px; margin: 0 0 8px; }
+.kb-acct-btns { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.kb .kb-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 8px 12px; border-radius: 10px; font: 600 12px/1.2 inherit; color: var(--fg); background: #ffffff12; border: 1px solid #ffffff1f; cursor: pointer; }
+.kb .kb-btn:hover:not(:disabled) { border-color: color-mix(in srgb, var(--accent) 60%, transparent); }
+.kb .kb-btn:disabled, .kb .kb-link:disabled { opacity: .6; cursor: default; }
+.kb .kb-btn--primary { color: #07120b; border-color: transparent; background: linear-gradient(135deg, var(--accent), var(--accent-2)); box-shadow: 0 6px 20px -8px var(--accent); }
+.kb .kb-btn--google { width: 100%; background: #fff; color: #1f1f1f; border-color: #dadce0; }
+.kb-or { display: flex; align-items: center; gap: 8px; margin: 10px 0; color: var(--muted); font-size: 11px; }
+.kb-or::before, .kb-or::after { content: ""; flex: 1; height: 1px; background: #ffffff1a; }
+.kb-email { display: flex; gap: 6px; }
+.kb-email input { flex: 1; min-width: 0; color: var(--fg); border-radius: 10px; padding: 8px 10px; font: inherit; font-size: 12px; outline: none; background: #ffffff0a; border: 1px solid #ffffff14; }
+.kb-email input:focus { border-color: var(--accent); }
+.kb-live-on { margin: 0 0 4px; font-weight: 700; color: var(--accent); }
+.kb-rt { color: var(--accent); font-weight: 700; }
+.kb-upsell .kb-link { padding: 0; font-size: 11px; }
+.kb--light .kb-btn, .kb--light .kb-email input { background: #ffffffb3; border-color: #dce4df; }
+.kb--light .kb-btn--primary { background: linear-gradient(135deg, var(--accent), var(--accent-2)); border-color: transparent; }
+.kb--light .kb-btn--google { background: #fff; }
+.kb--light .kb-or::before, .kb--light .kb-or::after { background: #dce4df; }

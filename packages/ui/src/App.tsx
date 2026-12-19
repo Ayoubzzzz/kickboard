@@ -8,9 +8,12 @@ import { useAsync, useTick } from "./useAsync";
 import { dayLabel, fmtClock, relTime, setFormat, tzName, updatedAt } from "./format";
 import { byLeague, followingSections, forTab, inScope, teamMatches, type ListTab } from "./lists";
 import { Settings } from "./settings";
+import { AccountPanel, useAccount, type AccountControl } from "./account";
 
-/** How often open views reload. The API caches live data for 15 s, so most reloads only hit the edge cache. */
+/** How often open views reload. Free live data changes every 15 minutes, so most reloads only hit the edge cache. */
 export const REFRESH_MS = 30_000;
+/** Kickboard Live subscribers: the API's real-time feed updates every 15 s. */
+export const LIVE_REFRESH_MS = 15_000;
 
 type Tab = ListTab | "tables" | "following" | "search";
 const TABS: [Tab, string][] = [["live", "Live"], ["today", "Today"], ["results", "Results"], ["upcoming", "Upcoming"], ["tables", "Tables"]];
@@ -38,6 +41,8 @@ export interface AppProps {
   followStore?: FollowStore;
   prefsStore?: PrefsStore;
   alerts?: AlertsControl;
+  /** Sign-in and the Kickboard Live subscription. */
+  account?: AccountControl;
   /** Extra header controls (the popup's "Pin to side panel"). */
   headerExtra?: preact.ComponentChildren;
   onOpenLink?: (url: string) => void;
@@ -49,6 +54,8 @@ interface Ctx {
   toggle: (f: Follow) => void;
   isFollowed: (f: Pick<Follow, "sport" | "kind" | "id">) => boolean;
   client: KickboardClient;
+  /** Reload interval for live views: faster for subscribers. */
+  refreshMs: number;
 }
 const AppCtx = createContext<Ctx>(null as unknown as Ctx);
 const useApp = () => useContext(AppCtx);
@@ -65,7 +72,7 @@ function useFollows(store?: FollowStore) {
   return [list, (next: Follow[]) => { setList(next); store?.save(next).catch(() => {}); }] as const;
 }
 
-export function App({ client, variant = "popup", followStore, prefsStore, alerts, headerExtra }: AppProps) {
+export function App({ client, variant = "popup", followStore, prefsStore, alerts, account, headerExtra }: AppProps) {
   const [prefs, setPrefs] = useState<Prefs | null>(prefsStore ? null : DEFAULT_PREFS);
   const [follows, saveFollows] = useFollows(followStore);
   const [sportState, setSport] = useState<SportId | null>(null);
@@ -85,17 +92,22 @@ export function App({ client, variant = "popup", followStore, prefsStore, alerts
   setFormat(p);
   const sport = sportState ?? p.sport;
   const tab: Tab = tabState ?? (p.startTab === "following" && !followStore ? "today" : p.startTab);
-  const win = useAsync(() => client.window(sport), [sport], REFRESH_MS);
+  const acct = useAccount(account);
+  const pro = !!acct.account?.pro;
+  const refreshMs = pro ? LIVE_REFRESH_MS : REFRESH_MS;
+  // Opening Kickboard re-reads the subscription, so an upgrade or cancellation shows straight away.
+  useEffect(() => { account?.refresh().catch(() => {}); }, [account]);
+  const win = useAsync(() => client.window(sport), [sport], refreshMs);
 
   const ctx = useMemo<Ctx>(() => ({
-    prefs: p, follows, client,
+    prefs: p, follows, client, refreshMs,
     isFollowed: (f) => follows.some((x) => sameFollow(x, f)),
     toggle: (f) => {
       const r = toggleFollow(follows, f);
       if (r.error) setToast(r.error);
       else { saveFollows(r.list); setToast(r.list.length > follows.length ? `Following ${f.name}` : `Unfollowed ${f.name}`); }
     },
-  }), [p, follows, client]);
+  }), [p, follows, client, refreshMs]);
 
   if (!prefs) return <div class={`kb kb--${variant}`} />;
   const savePrefs = (next: Prefs) => { setPrefs(next); prefsStore?.save(next).catch(() => {}); };
@@ -114,7 +126,7 @@ export function App({ client, variant = "popup", followStore, prefsStore, alerts
           )}
         </header>
         {settings ? (
-          <main class="kb-body"><Settings prefs={p} save={savePrefs} done={() => setSettings(false)} /></main>
+          <main class="kb-body"><Settings prefs={p} save={savePrefs} done={() => setSettings(false)} top={account && <AccountPanel control={account} state={acct} />} /></main>
         ) : <>
           <nav class="kb-sports" aria-label="Sport">
             {SPORT_IDS.map((s) => (
@@ -137,10 +149,10 @@ export function App({ client, variant = "popup", followStore, prefsStore, alerts
             {tab === "tables" ? <Tables sport={sport} league={tableLeague} pick={setTableLeague} /> :
              tab === "search" ? <Search sport={sport} openTable={(id) => { setTableLeague(id); go("tables"); }} /> :
              tab === "following" ? <Following alerts={alerts} goSearch={() => go("search")} /> :
-             <MatchList tab={tab} state={win} />}
+             <MatchList tab={tab} state={win} upsell={account && acct.config?.signIn ? () => setSettings(true) : undefined} />}
           </main>
           <footer class="kb-foot">
-            <span>{updatedAt(win.data?.fetchedAt)}{win.data?.stale ? <span class="kb-warn"> · showing last saved scores</span> : null}</span>
+            <span>{win.data?.realtime && <b class="kb-rt" title="Kickboard Live: real-time scores">⚡ Real-time · </b>}{updatedAt(win.data?.fetchedAt)}{win.data?.stale ? <span class="kb-warn"> · showing last saved scores</span> : null}</span>
             <span title={tzName()}>{tzName()}</span>
           </footer>
         </>}
@@ -191,7 +203,7 @@ const EMPTY: Record<ListTab, string> = {
   upcoming: "Nothing scheduled for today or tomorrow in these leagues.",
 };
 
-function MatchList({ tab, state }: { tab: ListTab; state: WindowState }) {
+function MatchList({ tab, state, upsell }: { tab: ListTab; state: WindowState; upsell?: () => void }) {
   const { prefs, follows } = useApp();
   const all = state.data?.matches ?? [];
   const list = forTab(all.filter((m) => inScope(m, prefs.scope, follows)), tab, prefs.timeZone);
@@ -201,7 +213,9 @@ function MatchList({ tab, state }: { tab: ListTab; state: WindowState }) {
   return (
     <>
       {state.data?.notice && <p class="kb-notice">{state.data.notice}</p>}
-      {tab === "live" && <p class="kb-hint">Live scores refresh about every 15 minutes. A real-time feed for $2/month is coming soon.</p>}
+      {tab === "live" && !state.data?.realtime && (upsell
+        ? <p class="kb-hint kb-upsell">Live scores refresh every 15 minutes. <button class="kb-link" onClick={upsell}>⚡ Get them every 15 seconds for $2/month</button></p>
+        : <p class="kb-hint">Live scores refresh about every 15 minutes. A real-time feed for $2/month is coming soon.</p>)}
       <Status loading={state.loading} error={state.error} empty={!state.loading && !list.length}
         emptyText={EMPTY[tab] + (hiddenByScope ? " Turn on “All leagues” in ⚙ Settings to see more." : "")} />
       {!!mine.length && (
@@ -299,8 +313,8 @@ const EVENT_NOTE: Partial<Record<MatchEvent["type"], string>> = { penalty: " (pe
 
 /** Goals and cards: one cached API call per match, only when the row is opened. */
 function FootballEvents({ m }: { m: Match }) {
-  const { client } = useApp();
-  const s = useAsync(() => (m.status === "upcoming" ? Promise.resolve(null) : client.match("football", m.id)), [m.id, m.status], m.status === "live" ? REFRESH_MS : undefined);
+  const { client, refreshMs } = useApp();
+  const s = useAsync(() => (m.status === "upcoming" ? Promise.resolve(null) : client.match("football", m.id)), [m.id, m.status], m.status === "live" ? refreshMs : undefined);
   if (m.status === "upcoming") return null;
   const ht = m.periods?.labels[0] === "HT" ? `HT ${m.periods.home[0]}–${m.periods.away[0]}` : null;
   if (s.loading) return <span class="kb-muted">Loading goals and cards…</span>;
@@ -439,12 +453,12 @@ function Search({ sport, openTable }: { sport: SportId; openTable: (id: number) 
 /* ---------- Following ---------- */
 
 function Following({ alerts, goSearch }: { alerts?: AlertsControl; goSearch: () => void }) {
-  const { client, follows, toggle, prefs } = useApp();
+  const { client, follows, toggle, prefs, refreshMs } = useApp();
   const sports = sportsOf(follows);
   const s = useAsync(async () => {
     const r = await Promise.allSettled(sports.map((sp) => client.window(sp)));
     return r.flatMap((x) => (x.status === "fulfilled" ? x.value.matches : []));
-  }, [sports.join()], REFRESH_MS);
+  }, [sports.join()], refreshMs);
   const [alertsOn, setAlertsOn] = useState<boolean | null>(null);
   useEffect(() => { alerts?.get().then(setAlertsOn).catch(() => setAlertsOn(false)); }, [alerts]);
   const sec = followingSections(s.data ?? [], follows, prefs.timeZone);

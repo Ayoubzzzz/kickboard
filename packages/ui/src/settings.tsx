@@ -5,7 +5,7 @@ const ZONES = (() => {
 })();
 
 /** ⚙ Settings: saved in browser sync storage, applied to every open view. */
-export function Settings({ prefs, save, done }: { prefs: Prefs; save: (p: Prefs) => void; done: () => void }) {
+export function Settings({ prefs, save, done, top }: { prefs: Prefs; save: (p: Prefs) => void; done: () => void; top?: preact.ComponentChildren }) {
   const set = <K extends keyof Prefs>(k: K, v: Prefs[K]) => save({ ...prefs, [k]: v });
   const seg = <K extends keyof Prefs>(k: K, opts: [Prefs[K], string][]) => (
     <div class="kb-seg">{opts.map(([v, label]) => <button key={String(v)} class={prefs[k] === v ? "on" : ""} aria-pressed={prefs[k] === v} onClick={() => set(k, v)}>{label}</button>)}</div>
@@ -16,7 +16,9 @@ export function Settings({ prefs, save, done }: { prefs: Prefs; save: (p: Prefs)
   return (
     <div>
       <button class="kb-link" onClick={done}>‹ Back to scores</button>
-      <section class="kb-panel" style={{ marginTop: "10px" }}>
+      <div style={{ marginTop: "10px" }} />
+      {top}
+      <section class="kb-panel">
         <h3>Leagues</h3>
         {seg("scope", [["top", "Top leagues"], ["all", "All leagues"]])}
         <p class="kb-hint" style={{ margin: "6px 0 0" }}>Top = Europe's big five, UEFA, MLS, NBA and EuroLeague, plus anything you follow.</p>

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Kickboard – Live Football & Basketball Scores",
   "short_name": "Kickboard",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Live scores, fixtures and tables for football and basketball, with goal alerts for your teams.",
   "action": {
     "default_popup": "popup.html",
@@ -24,7 +24,8 @@
   "permissions": [
     "sidePanel",
     "storage",
-    "alarms"
+    "alarms",
+    "identity"
   ],
   "optional_permissions": [
     "notifications"

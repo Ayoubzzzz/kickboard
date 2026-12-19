@@ -1,2 +1,12 @@
-# Copy to .dev.vars for `npm run dev:api`. Leave empty to use built-in sample data.
+# Copy to .dev.vars for `npm run dev:api`. Leave APISPORTS_KEY empty to use built-in sample data.
 APISPORTS_KEY=
+
+# Kickboard Live (paid tier). SESSION_SECRET turns sign-in on; any random string works locally.
+SESSION_SECRET=dev-only-change-me
+# Write sign-in links to the wrangler log instead of emailing them.
+DEV_EMAIL_LOG=1
+PUBLIC_URL=http://localhost:8787
+# Stripe test mode (optional locally): sk_test_..., price_..., and the whsec_... printed by `stripe listen`.
+STRIPE_SECRET_KEY=
+STRIPE_PRICE_ID=
+STRIPE_WEBHOOK_SECRET=

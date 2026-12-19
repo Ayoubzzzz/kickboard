@@ -145,3 +145,44 @@ describe("plan limits and failures", () => {
     expect(s.api.calls).toHaveLength(0);
   });
 });
+
+describe("free and real-time tiers", () => {
+  const live = u("/v1/live?sport=football");
+
+  it("gives free users a copy renewed every 15 minutes, while subscribers get every update", async () => {
+    const s = setup({ "/fixtures?live=all": [footballFixture()] });
+    const free1 = await s.hub.handle(live, env, "free");
+    expect((free1.body as any).tier).toBe("free");
+    expect(free1.ttl).toBe(900);
+    s.advance(60_000);
+    const pro = await s.hub.handle(live, env, "realtime");
+    expect((pro.body as any).tier).toBe("realtime");
+    expect(s.api.calls).toHaveLength(2); // the subscriber's request refreshed the shared copy
+    const free2 = await s.hub.handle(live, env, "free");
+    expect((free2.body as any).fetchedAt).toBe((free1.body as any).fetchedAt); // free still sees the 15-minute copy
+    expect(free2.ttl).toBe(840);
+    s.advance(15 * 60_000);
+    const free3 = await s.hub.handle(live, env, "free");
+    expect(Date.parse((free3.body as any).fetchedAt)).toBe(s.at());
+  });
+
+  it("costs at most one upstream call per 15 minutes when only free users ask", async () => {
+    const s = setup({ "/fixtures?live=all": [footballFixture()] });
+    for (let i = 0; i < 30; i++) { await s.hub.handle(live, env, "free"); s.advance(30_000); }
+    expect(s.api.calls).toHaveLength(1);
+    s.advance(60_000);
+    await s.hub.handle(live, env, "free");
+    expect(s.api.calls).toHaveLength(2);
+  });
+
+  it("doesn't hold back data that isn't live (tables, tomorrow)", async () => {
+    const s = setup({ "/fixtures?date": [footballFixture()] });
+    const r = await s.hub.handle(u("/v1/day?sport=football&day=tomorrow"), env, "free");
+    expect(r.ttl).toBe(TTL.tomorrow);
+  });
+
+  it("honours FREE_REFRESH_SECONDS", async () => {
+    const s = setup({ "/fixtures?live=all": [footballFixture()] });
+    expect((await s.hub.handle(live, { ...env, FREE_REFRESH_SECONDS: "300" }, "free")).ttl).toBe(300);
+  });
+});
