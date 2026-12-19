@@ -40,3 +40,7 @@ npm run package        # -> apps/chrome/kickboard-chrome.zip
 Upload the zip in the Chrome Web Store developer dashboard. Privacy policy URL: `<worker>/privacy`; support URL: `<worker>/support`.
 
 Permissions to justify in the listing: `storage` (followed teams and settings), `alarms` (checking scores for alerts and the badge), `sidePanel` (the side panel view), optional `notifications` (asked only when alerts are turned on).
+
+## 4. Kickboard Live (paid tier)
+
+Stripe, Google sign-in, the email sender and the API-Sports Pro plan: see [PAID-TIER.md](PAID-TIER.md).

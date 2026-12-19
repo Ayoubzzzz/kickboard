@@ -14,6 +14,8 @@ export interface Env {
   /** Part of each sport's budget that tables and search may use, so they never starve live scores. */
   EXTRA_DAILY_BUDGET?: string;
   SUPPORT_EMAIL?: string;
+  /** How often free users get fresh live scores, in seconds (default 900 = 15 minutes). Subscribers get the real-time feed. */
+  FREE_REFRESH_SECONDS?: string;
   /** Durable Object namespace: one global cache in front of API-Sports (see Upstream in index.ts). */
   UPSTREAM?: DurableObjectNamespace;
 }
@@ -63,7 +65,13 @@ export interface Plan {
   empty: unknown;
   run: (call: Call) => Promise<Output>;
   select?: (data: unknown) => unknown;
+  /** Carries live scores: subscribers get it as fresh as the cache allows, free users a copy renewed every FREE_REFRESH_SECONDS. */
+  realtime?: boolean;
 }
+
+/** "realtime" = Kickboard Live subscribers; "free" = everyone else. */
+export type Tier = "free" | "realtime";
+export const freeRefresh = (env: Env) => Math.max(60, Number(env.FREE_REFRESH_SECONDS ?? 900) || 900);
 
 type Planned = Plan | { error: string; status: number };
 
@@ -91,19 +99,19 @@ export function plan(url: URL, env: Env, now = Date.now()): Planned {
       const early = new Date(now).getUTCHours() < 6;
       const ttl = day === "today" ? TTL.today : day === "tomorrow" ? TTL.tomorrow : early ? TTL.yesterdayEarly : TTL.yesterday;
       return {
-        key: `d:${s}:${date}`, sport: s, pool: "core", ttl, empty: [],
+        key: `d:${s}:${date}`, sport: s, pool: "core", ttl, empty: [], realtime: day === "today",
         run: async (call) => out(mock ? mockDay(s, date, now) : s === "football" ? await football.day(call, date) : await basketball.day(call, date)),
       };
     }
 
     case "/v1/live": {
       if (s === "football") {
-        return { key: "live:football", sport: s, pool: "core", ttl: TTL.live, empty: [], run: async (call) => out(mock ? mockLive(s, now) : await football.live(call)) };
+        return { key: "live:football", sport: s, pool: "core", ttl: TTL.live, empty: [], realtime: true, run: async (call) => out(mock ? mockLive(s, now) : await football.live(call)) };
       }
       // API-Basketball has no live=all: refresh today's list (same cache entry as /v1/day today) and keep the live games.
       const date = utcDate(0, now);
       return {
-        key: `d:basketball:${date}`, sport: s, pool: "core", empty: [],
+        key: `d:basketball:${date}`, sport: s, pool: "core", empty: [], realtime: true,
         ttl: (data, t) => (anyLiveOrDue(data, t) ? TTL.live : TTL.liveIdle),
         run: async (call) => out(mock ? mockDay(s, date, now) : await basketball.day(call, date)),
         select: (data) => (data as Match[]).filter((m) => m.status === "live"),
@@ -115,7 +123,7 @@ export function plan(url: URL, env: Env, now = Date.now()): Planned {
       if (!Number.isInteger(id) || id <= 0) return { error: "id required", status: 400 };
       if (s !== "football") return { error: "match details are available for football only", status: 400 };
       return {
-        key: `m:${s}:${id}`, sport: s, pool: "core", empty: null,
+        key: `m:${s}:${id}`, sport: s, pool: "core", empty: null, realtime: true,
         ttl: (data) => {
           const st = (data as { match?: Match } | null)?.match?.status;
           return st === "live" ? TTL.matchLive : st === "finished" || st === "cancelled" ? TTL.matchDone : TTL.matchUpcoming;
@@ -266,22 +274,48 @@ export class Hub {
     };
   }
 
-  async handle(url: URL, env: Env): Promise<Result> {
+  /**
+   * Free users' copies of live data, per cache key: taken from the shared entry and kept for FREE_REFRESH_SECONDS,
+   * so free live scores move every 15 minutes while subscribers see every update. Memory only: after a restart
+   * the next free request simply takes a new copy.
+   */
+  private snaps = new Map<string, { e: Entry; at: number }>();
+
+  async handle(url: URL, env: Env, tier: Tier = "realtime"): Promise<Result> {
     const t = this.now();
     const p = plan(url, env, t);
     if ("error" in p) return { status: p.status, body: { error: p.error }, ttl: 0 };
     const source: ApiEnvelope<unknown>["source"] = env.APISPORTS_KEY ? "api-sports" : "mock";
     const ttlOf = (e: Entry) => (e.refused ? TTL.refused : typeof p.ttl === "number" ? p.ttl : p.ttl(e.data, t));
-    const envelope = (e: Entry, stale = false): Result => {
+    const delayed = tier === "free" && !!p.realtime;
+    const envelope = (e: Entry, stale = false, ttl?: number): Result => {
       const age = (t - e.fetchedAt) / 1000;
-      const body: ApiEnvelope<unknown> = { data: p.select ? p.select(e.data) : e.data, source, fetchedAt: new Date(e.fetchedAt).toISOString() };
+      const body: ApiEnvelope<unknown> = { data: p.select ? p.select(e.data) : e.data, source, fetchedAt: new Date(e.fetchedAt).toISOString(), tier };
       if (stale) body.stale = true;
       if (e.notice) body.notice = e.notice;
-      return { status: 200, body, ttl: stale ? 30 : Math.max(5, Math.round(ttlOf(e) - age)) };
+      return { status: 200, body, ttl: stale ? 30 : Math.max(5, Math.round(ttl ?? ttlOf(e) - age)) };
     };
 
+    if (delayed) {
+      const snap = this.snaps.get(p.key);
+      const keep = freeRefresh(env);
+      if (snap && t - snap.at < keep * 1000) return envelope(snap.e, false, keep - (t - snap.at) / 1000);
+    }
+
+    const r = await this.resolve(p, env, t, ttlOf);
+    if ("status" in r) return r;
+    if (delayed && !r.stale) {
+      this.snaps.set(p.key, { e: r.e, at: t });
+      if (this.snaps.size > MAX_ENTRIES) this.snaps.delete(this.snaps.keys().next().value as string);
+      return envelope(r.e, false, freeRefresh(env));
+    }
+    return envelope(r.e, r.stale);
+  }
+
+  /** The cached entry if fresh, else a new one from upstream, else the last copy (stale), else an error. */
+  private async resolve(p: Plan, env: Env, t: number, ttlOf: (e: Entry) => number): Promise<{ e: Entry; stale: boolean } | Result> {
     const hit = this.cache.get(p.key);
-    if (hit && t - hit.fetchedAt < ttlOf(hit) * 1000) return envelope(hit);
+    if (hit && t - hit.fetchedAt < ttlOf(hit) * 1000) return { e: hit, stale: false };
     const usable = hit && t - hit.fetchedAt < (ttlOf(hit) + STALE_FOR) * 1000 ? hit : undefined;
 
     try {
@@ -303,9 +337,9 @@ export class Hub {
         this.inflight.set(p.key, job);
         job.finally(() => this.inflight.delete(p.key)).catch(() => {});
       }
-      return envelope(await job);
+      return { e: await job, stale: false };
     } catch (e) {
-      if (usable) return envelope(usable, true);
+      if (usable) return { e: usable, stale: true };
       if (e === BUSY) return { status: 503, body: { error: "busy", detail: "Kickboard has used its data allowance for now. Scores come back shortly." }, ttl: 0 };
       console.error("upstream error", p.key, String(e));
       return { status: 502, body: { error: "upstream error", detail: "The data provider is not responding. Try again shortly." }, ttl: 0 };

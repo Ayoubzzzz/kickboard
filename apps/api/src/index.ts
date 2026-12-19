@@ -1,19 +1,27 @@
 import { DurableObject } from "cloudflare:workers";
-import { Hub, type BudgetState, type Entry, type Env, type Result } from "./hub";
+import { Hub, type BudgetState, type Entry, type Env as HubEnv, type Result, type Tier } from "./hub";
 import { privacyPage, supportPage } from "./pages";
+import { handleAccount, tierFor, type AccountEnv } from "./account";
 
-export type { Env } from "./hub";
+export { Accounts } from "./accounts";
+export type Env = HubEnv & AccountEnv;
 
 function cors(origin: string | null, env: Env): Record<string, string> {
   const allowed = (env.ALLOWED_ORIGINS ?? "*").split(",").map((s) => s.trim());
   const allow = allowed.includes("*") ? "*" : origin && allowed.includes(origin) ? origin : "";
-  return allow ? { "Access-Control-Allow-Origin": allow, "Access-Control-Allow-Methods": "GET, OPTIONS", Vary: "Origin" } : {};
+  return allow ? {
+        "Access-Control-Allow-Origin": allow,
+        "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+        "Access-Control-Allow-Headers": "Authorization, Content-Type",
+        "Access-Control-Max-Age": "86400",
+        Vary: "Origin",
+      } : {};
 }
 
-function json(body: unknown, status: number, headers: Record<string, string>, ttl = 0): Response {
+function json(body: unknown, status: number, headers: Record<string, string>, ttl = 0, scope: "public" | "private" = "public"): Response {
   return new Response(JSON.stringify(body), {
     status,
-    headers: { "Content-Type": "application/json", "Cache-Control": ttl ? `public, max-age=${ttl}` : "no-store", ...headers },
+    headers: { "Content-Type": "application/json", "Cache-Control": ttl ? `${scope}, max-age=${ttl}` : "no-store", ...headers },
   });
 }
 
@@ -22,6 +30,8 @@ function html(body: string): Response {
 }
 
 const ENTRY_PREFIX = "c:";
+/** Tells the Upstream object which tier a request is for (set by the Worker after checking the session). */
+const TIER_HEADER = "x-kb-tier";
 const BUDGET_KEY = "budget";
 
 /**
@@ -50,17 +60,18 @@ export class Upstream extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (url.pathname === "/budget") return Response.json(this.hub.usage());
-    return Response.json(await this.hub.handle(url, this.env));
+    const tier: Tier = request.headers.get(TIER_HEADER) === "realtime" ? "realtime" : "free";
+    return Response.json(await this.hub.handle(url, this.env, tier));
   }
 }
 
 /** Fallback when no Durable Object is bound (tests, `wrangler dev` without DO). */
 const localHub = new Hub();
 
-async function data(url: URL, env: Env): Promise<Result> {
-  if (!env.UPSTREAM) return localHub.handle(url, env);
+async function data(url: URL, env: Env, tier: Tier): Promise<Result> {
+  if (!env.UPSTREAM) return localHub.handle(url, env, tier);
   const stub = env.UPSTREAM.get(env.UPSTREAM.idFromName("global"));
-  const res = await stub.fetch(`https://upstream${url.pathname}${url.search}`);
+  const res = await stub.fetch(`https://upstream${url.pathname}${url.search}`, { headers: { [TIER_HEADER]: tier } });
   return res.json<Result>();
 }
 
@@ -93,6 +104,15 @@ export default {
     const origin = request.headers.get("Origin");
     const headers = cors(origin, env);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
+
+    // Sign-in, account and billing routes (some are POST).
+    try {
+      const acc = await handleAccount(request, env, (body, status = 200) => json(body, status, headers));
+      if (acc) return acc;
+    } catch (e) {
+      console.error("account error", String(e));
+      return json({ error: "unavailable", detail: "Something went wrong. Try again shortly." }, 503, headers);
+    }
     if (request.method !== "GET" && request.method !== "HEAD") return json({ error: "method not allowed" }, 405, headers);
 
     const url = new URL(request.url);
@@ -100,7 +120,19 @@ export default {
     if (url.pathname === "/privacy") return html(privacyPage(env.SUPPORT_EMAIL));
     if (url.pathname === "/health") return health(env, headers);
 
-    // Per-location edge cache first; on a miss, ask the global Upstream object.
+    // Subscribers (valid session + active subscription) get the real-time feed, straight from the Upstream object.
+    const tier = await tierFor(request, env);
+    if (tier === "realtime") {
+      try {
+        const r = await data(url, env, tier);
+        return json(r.body, r.status, headers, r.status === 200 ? Math.min(r.ttl, 15) : 0, "private");
+      } catch (e) {
+        console.error("handler error", String(e));
+        return json({ error: "unavailable", detail: "Kickboard is having trouble right now. Try again shortly." }, 503, headers);
+      }
+    }
+
+    // Free: per-location edge cache first; on a miss, ask the global Upstream object.
     const cache = typeof caches !== "undefined" ? (caches as unknown as { default?: Cache }).default : undefined;
     const cacheKey = new Request(url.toString());
     const hit = await cache?.match(cacheKey);
@@ -111,7 +143,7 @@ export default {
     }
 
     try {
-      const r = await data(url, env);
+      const r = await data(url, env, "free");
       const res = json(r.body, r.status, headers, r.status === 200 ? r.ttl : 0);
       if (r.status === 200 && cache && ctx) ctx.waitUntil(cache.put(cacheKey, res.clone()));
       return res;

@@ -135,6 +135,8 @@ export interface ApiEnvelope<T> {
   stale?: boolean;
   /** A plan limit or other provider message worth showing ("Free plan: showing the 2024 season"). */
   notice?: string;
+  /** "realtime" for Kickboard Live subscribers. Free live data is renewed every 15 minutes. */
+  tier?: "free" | "realtime";
 }
 
 /**
@@ -155,3 +157,31 @@ export const MAX_LEAGUES = 20;
 
 /** API-Sports serves team and league images at fixed addresses, so the API doesn't need to send them. */
 export const logoUrl = (sport: SportId, kind: "teams" | "leagues", id: number) => `https://media.api-sports.io/${sport}/${kind}/${id}.png`;
+
+/* ---------- Kickboard Live (paid tier) ---------- */
+
+/** Which sign-in options and billing the API has set up (GET /v1/account/config). */
+export interface AccountConfig {
+  signIn: boolean;
+  /** Google OAuth client ID, or null when Sign in with Google isn't set up. */
+  google: string | null;
+  email: boolean;
+  billing: boolean;
+  price: string;
+}
+
+/** The signed-in user, as the API describes them. */
+export interface AccountInfo {
+  email: string;
+  /** Has the real-time feed (active subscription). */
+  pro: boolean;
+  /** Stripe status: active, trialing, past_due, canceled... or null if never subscribed. */
+  status: string | null;
+  renewsAt: string | null;
+  cancelAtPeriodEnd: boolean;
+  /** Has a Stripe customer, so "Manage subscription" works. */
+  canManage: boolean;
+}
+
+export interface SignedIn { token: string; account: AccountInfo }
+export type EmailPoll = { state: "pending" | "expired" } | ({ state: "done" } & SignedIn);

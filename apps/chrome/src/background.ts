@@ -1,14 +1,18 @@
-import { KickboardClient, sportsOf, type Follow, type Match } from "@kickboard/core";
+import { sportsOf, type Follow, type Match } from "@kickboard/core";
 import { badgeFor, diffAlerts, pollMinutes, type Snapshot } from "./notify";
 import { FOLLOWS_KEY, PREFS_KEY, SEEN_KEY, alertsOn, loadFollows, loadPrefs } from "./storage";
+import { ACCOUNT_ALARM, SESSION_KEY, accountActions, makeClient, scheduleAccountAlarm, type AccountMessage } from "./account";
 
 /**
  * Background work, reading the same cached public lists the popup shows and sending nothing about the user:
  * - goal and final-score notifications for followed teams (if alerts are on);
  * - the toolbar badge with a followed team's live score or the live count in followed leagues.
  * Polls every minute while a followed match is live or close to kick-off, else every 5 minutes.
+ * Also runs Kickboard Live sign-in and checkout (see account.ts). Subscribers' requests carry their session,
+ * so their alerts and badge use the real-time feed too.
  */
-const client = new KickboardClient(import.meta.env.VITE_API_URL ?? "http://localhost:8787");
+const client = makeClient(import.meta.env.VITE_API_URL ?? "http://localhost:8787");
+const account = accountActions(client);
 const ALARM = "kb-check";
 
 async function schedule(minutes: number) {
@@ -16,10 +20,23 @@ async function schedule(minutes: number) {
   if (!a || a.periodInMinutes !== minutes) await chrome.alarms.create(ALARM, { periodInMinutes: minutes, delayInMinutes: minutes });
 }
 
-chrome.runtime.onInstalled.addListener(() => { schedule(5); check().catch(() => {}); });
-chrome.runtime.onStartup.addListener(() => { schedule(5); check().catch(() => {}); });
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === ALARM) check().catch((e) => console.warn("check failed", e)); });
-chrome.runtime.onMessage.addListener((msg) => { if (msg?.type === "check-now") check().catch(() => {}); });
+chrome.runtime.onInstalled.addListener(() => { schedule(5); check().catch(() => {}); scheduleAccountAlarm().catch(() => {}); });
+chrome.runtime.onStartup.addListener(() => { schedule(5); check().catch(() => {}); scheduleAccountAlarm().catch(() => {}); });
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name === ALARM) check().catch((e) => console.warn("check failed", e));
+  if (a.name === ACCOUNT_ALARM) account.tick().catch(() => {});
+});
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  if (msg?.type === "check-now") check().catch(() => {});
+  if ((msg as AccountMessage)?.type === "kb-account") {
+    account.run(msg as AccountMessage).then(reply);
+    return true; // reply comes later
+  }
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  // Signing in or out changes which feed the alerts use.
+  if (area === "local" && changes[SESSION_KEY]) check().catch(() => {});
+});
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "sync" && (changes[FOLLOWS_KEY] || changes[PREFS_KEY])) check().catch(() => {});
 });
