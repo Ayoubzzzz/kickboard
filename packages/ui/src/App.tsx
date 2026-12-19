@@ -201,6 +201,7 @@ function MatchList({ tab, state }: { tab: ListTab; state: WindowState }) {
   return (
     <>
       {state.data?.notice && <p class="kb-notice">{state.data.notice}</p>}
+      {tab === "live" && <p class="kb-hint">Live scores refresh about every 15 minutes. A real-time feed for $2/month is coming soon.</p>}
       <Status loading={state.loading} error={state.error} empty={!state.loading && !list.length}
         emptyText={EMPTY[tab] + (hiddenByScope ? " Turn on “All leagues” in ⚙ Settings to see more." : "")} />
       {!!mine.length && (

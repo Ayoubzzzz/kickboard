@@ -1,8 +1,8 @@
 name = "kickboard-api"
 main = "src/index.ts"
 compatibility_date = "2024-12-01"
-# Public API address. Uncomment once the domain is on Cloudflare (Cloudflare creates DNS and the certificate).
-# routes = [{ pattern = "kickboard-api.quartierlabs.com", custom_domain = true }]
+# Public API address (quartierlabs.com is on Cloudflare, which creates DNS and the certificate).
+routes = [{ pattern = "kickboard-api.quartierlabs.com", custom_domain = true }]
 workers_dev = true
 
 [vars]
