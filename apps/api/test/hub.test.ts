@@ -110,6 +110,33 @@ describe("daily budget", () => {
   });
 });
 
+describe("football live", () => {
+  it("serves today's list instead of a live copy the budget couldn't refresh", async () => {
+    const s = setup({
+      "/fixtures?live=all": [footballFixture()],
+      "/fixtures?date": [footballFixture({ fixture: { status: { long: "Match Finished", short: "FT", elapsed: 90, extra: null } }, goals: { home: 3, away: 1 } })],
+    });
+    expect((await s.hub.handle(u("/v1/live?sport=football"), env)).status).toBe(200);
+    // Spend the rest of the burst, then let the live copy expire and today's list be refreshed later.
+    for (let i = 1; i < BURST; i++) await s.hub.handle(u(`/v1/match?sport=football&id=${i}`), env);
+    s.advance(20 * 60_000);
+    expect(((await s.hub.handle(u("/v1/day?sport=football&day=today"), env)).body as any).stale).toBeUndefined();
+    const live = (await s.hub.handle(u("/v1/live?sport=football"), env)).body as any;
+    expect(live.stale).toBeUndefined();
+    expect(live.data).toEqual([]); // the match finished: it is no longer live
+    expect(Date.parse(live.fetchedAt)).toBe(s.at());
+  });
+
+  it("keeps the live copy while it is the newer one", async () => {
+    const s = setup({ "/fixtures?live=all": [footballFixture()], "/fixtures?date": [footballFixture()] });
+    await s.hub.handle(u("/v1/day?sport=football&day=today"), env);
+    s.advance(1000);
+    const live = (await s.hub.handle(u("/v1/live?sport=football"), env)).body as any;
+    expect(live.data[0].clock).toBe("67'");
+    expect(s.api.calls).toContain("/fixtures?live=all");
+  });
+});
+
 describe("plan limits and failures", () => {
   it("remembers a plan refusal instead of retrying, and explains it", async () => {
     const s = setup({ "/fixtures?date=2026-12-20": { errors: { plan: "Free plans do not have access to this date, try from 2026-12-18 to 2026-12-19." } } });
