@@ -67,6 +67,12 @@ export interface Plan {
   select?: (data: unknown) => unknown;
   /** Carries live scores: subscribers get it as fresh as the cache allows, free users a copy renewed every FREE_REFRESH_SECONDS. */
   realtime?: boolean;
+  /**
+   * Another cached entry carrying the same data (football live: today's fixture list, which has every
+   * match's status and score). Served instead whenever it is newer, so a live list the budget couldn't
+   * refresh never outlives a fresher day list.
+   */
+  fallback?: { key: string; select: (data: unknown) => unknown };
 }
 
 /** "realtime" = Kickboard Live subscribers; "free" = everyone else. */
@@ -106,7 +112,11 @@ export function plan(url: URL, env: Env, now = Date.now()): Planned {
 
     case "/v1/live": {
       if (s === "football") {
-        return { key: "live:football", sport: s, pool: "core", ttl: TTL.live, empty: [], realtime: true, run: async (call) => out(mock ? mockLive(s, now) : await football.live(call)) };
+        return {
+          key: "live:football", sport: s, pool: "core", ttl: TTL.live, empty: [], realtime: true,
+          run: async (call) => out(mock ? mockLive(s, now) : await football.live(call)),
+          fallback: { key: `d:football:${utcDate(0, now)}`, select: (data) => ((data as Match[]) ?? []).filter((m) => m.status === "live") },
+        };
       }
       // API-Basketball has no live=all: refresh today's list (same cache entry as /v1/day today) and keep the live games.
       const date = utcDate(0, now);
@@ -156,7 +166,11 @@ export function plan(url: URL, env: Env, now = Date.now()): Planned {
   }
 }
 
-export interface Entry { data: unknown; fetchedAt: number; notice?: string; refused?: boolean }
+export interface Entry {
+  data: unknown; fetchedAt: number; notice?: string; refused?: boolean;
+  /** Set on a copy taken from a plan's fallback entry (never stored). */
+  from?: string;
+}
 
 /** Durable storage for the hub (the Durable Object's SQLite). Absent in tests and plain local dev. */
 export interface HubStore {
@@ -221,12 +235,15 @@ export class Hub {
     this.rollover();
   }
 
+  /**
+   * A new UTC day starts a new budget with a full burst: API-Sports' own quota resets at midnight UTC too.
+   * (Carrying a nearly empty bucket over while restarting its refill clock used to lock the API out for good:
+   * the object is evicted when idle and every restore rolled the stored budget over again, so the bucket
+   * never got the ~16 minutes it needs to earn one call.)
+   */
   private rollover() {
     const t = this.now();
-    if (this.budget.day !== utcDate(0, t)) {
-      const tokens = this.budget.tokens;
-      this.budget = { ...this.fresh(t), tokens };
-    }
+    if (this.budget.day !== utcDate(0, t)) this.budget = this.fresh(t);
   }
 
   /** Requests used today, per sport, for /health. */
@@ -290,7 +307,8 @@ export class Hub {
     const delayed = tier === "free" && !!p.realtime;
     const envelope = (e: Entry, stale = false, ttl?: number): Result => {
       const age = (t - e.fetchedAt) / 1000;
-      const body: ApiEnvelope<unknown> = { data: p.select ? p.select(e.data) : e.data, source, fetchedAt: new Date(e.fetchedAt).toISOString(), tier };
+      const select = p.fallback && e.from === p.fallback.key ? p.fallback.select : p.select;
+      const body: ApiEnvelope<unknown> = { data: select ? select(e.data) : e.data, source, fetchedAt: new Date(e.fetchedAt).toISOString(), tier };
       if (stale) body.stale = true;
       if (e.notice) body.notice = e.notice;
       return { status: 200, body, ttl: stale ? 30 : Math.max(5, Math.round(ttl ?? ttlOf(e) - age)) };
@@ -302,7 +320,7 @@ export class Hub {
       if (snap && t - snap.at < keep * 1000) return envelope(snap.e, false, keep - (t - snap.at) / 1000);
     }
 
-    const r = await this.resolve(p, env, t, ttlOf);
+    const r = this.newer(p, t, await this.resolve(p, env, t, ttlOf));
     if ("status" in r) return r;
     if (delayed && !r.stale) {
       this.snaps.set(p.key, { e: r.e, at: t });
@@ -310,6 +328,14 @@ export class Hub {
       return envelope(r.e, false, freeRefresh(env));
     }
     return envelope(r.e, r.stale);
+  }
+
+  /** Swaps in the plan's fallback entry when it is newer than what resolve found (or resolve found nothing). */
+  private newer(p: Plan, t: number, r: { e: Entry; stale: boolean } | Result): { e: Entry; stale: boolean } | Result {
+    const alt = p.fallback && this.cache.get(p.fallback.key);
+    if (!alt || alt.refused || t - alt.fetchedAt > STALE_FOR * 1000) return r;
+    if ("e" in r && (!r.stale || r.e.fetchedAt >= alt.fetchedAt)) return r;
+    return { e: { ...alt, from: p.fallback!.key }, stale: t - alt.fetchedAt > TTL.today * 1000 };
   }
 
   /** The cached entry if fresh, else a new one from upstream, else the last copy (stale), else an error. */
