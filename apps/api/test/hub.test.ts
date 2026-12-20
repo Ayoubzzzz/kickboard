@@ -94,6 +94,20 @@ describe("daily budget", () => {
     expect(s.hub.usage().day).toBe("2026-12-20");
     expect((await s.hub.handle(u("/v1/day?sport=football&day=today"), env)).status).toBe(200);
   });
+  it("starts each UTC day with a full burst, even when the object is evicted between requests", async () => {
+    const s = setup({ "/fixtures": [footballFixture()] });
+    for (let i = 0; i < BURST; i++) await s.hub.handle(u(`/v1/match?sport=football&id=${i + 1}`), env);
+    // Next day, after midnight UTC: the object restarts from storage before every request.
+    s.advance(14 * 3600_000);
+    for (let i = 0; i < 3; i++) {
+      const hub = new Hub(() => s.at(), undefined, s.api.fetcher);
+      hub.restore(s.saved, s.getBudget());
+      const r = await hub.handle(u("/v1/day?sport=football&day=today"), env);
+      expect(r.status).toBe(200);
+      expect((r.body as any).stale).toBeUndefined();
+      s.advance(TTL.today * 1000 + 1);
+    }
+  });
 });
 
 describe("plan limits and failures", () => {

@@ -221,12 +221,15 @@ export class Hub {
     this.rollover();
   }
 
+  /**
+   * A new UTC day starts a new budget with a full burst: API-Sports' own quota resets at midnight UTC too.
+   * (Carrying a nearly empty bucket over while restarting its refill clock used to lock the API out for good:
+   * the object is evicted when idle and every restore rolled the stored budget over again, so the bucket
+   * never got the ~16 minutes it needs to earn one call.)
+   */
   private rollover() {
     const t = this.now();
-    if (this.budget.day !== utcDate(0, t)) {
-      const tokens = this.budget.tokens;
-      this.budget = { ...this.fresh(t), tokens };
-    }
+    if (this.budget.day !== utcDate(0, t)) this.budget = this.fresh(t);
   }
 
   /** Requests used today, per sport, for /health. */
